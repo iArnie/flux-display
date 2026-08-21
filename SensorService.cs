@@ -1,0 +1,217 @@
+using LibreHardwareMonitor.Hardware;
+
+namespace FluxDisplay;
+
+/// <summary>
+/// Sensor acquisition via LibreHardwareMonitor (PawnIO kernel backend - the same
+/// signed driver iUnity installs). Only the hardware groups requested in config
+/// are enabled; poll interval is config-driven and independent of the 1 Hz display refresh.
+/// </summary>
+public sealed class SensorService : IDisposable
+{
+    private readonly Computer _computer;
+    private readonly AppConfig _config;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _poller;
+
+    private readonly object _valuesLock = new();
+    private double? _field1;
+    private double? _field2;
+
+    public (double? f1, double? f2) Current
+    {
+        get { lock (_valuesLock) return (_field1, _field2); }
+    }
+
+    /// <summary>Fired once per poll with fresh values.</summary>
+    public event Action<double?, double?>? Polled;
+
+    public SensorService(AppConfig config)
+    {
+        _config = config;
+        _computer = new Computer
+        {
+            IsCpuEnabled = true,
+            IsGpuEnabled = true,
+            IsMotherboardEnabled = config.EnableMotherboardSensors,
+            IsMemoryEnabled = config.EnableMemorySensors,
+            IsStorageEnabled = false,
+            IsNetworkEnabled = false,
+            IsControllerEnabled = false,
+            IsBatteryEnabled = false,
+            IsPsuEnabled = false
+        };
+    }
+
+    public void Start()
+    {
+        _computer.Open();
+        Log.Write($"Sensor service started (groups: cpu, gpu" +
+                  $"{(_config.EnableMotherboardSensors ? ", motherboard" : "")}" +
+                  $"{(_config.EnableMemorySensors ? ", memory" : "")}).");
+        Poll(); // prime
+        LogSelection();
+        _poller = Task.Run(PollLoop);
+    }
+
+    /// <summary>Confess which sensors we picked (and what we skipped) - for mis-selection debugging.</summary>
+    private void LogSelection()
+    {
+        foreach (var hw in _computer.Hardware)
+        {
+            var temps = hw.Sensors.Where(s => s.SensorType == SensorType.Temperature)
+                                  .Select(s => $"{s.Name}={s.Value?.ToString("0.0") ?? "?"}");
+            Log.Write($"HW {hw.HardwareType} '{hw.Name}' temps: {string.Join(", ", temps)}");
+        }
+        Log.Write($"Selected field1={Describe(_config.Field1)} field2={Describe(_config.Field2)}");
+    }
+
+    private string Describe(FieldConfig f)
+    {
+        var raw = ReadMetric(f.Metric);
+        return $"{f.Metric}(raw={raw?.ToString("0.0") ?? "NONE"})";
+    }
+
+    /// <summary>Write the full hardware/sensor tree to sensors-dump.txt (tray menu).</summary>
+    public void DumpSensors(string baseDir)
+    {
+        var path = Path.Combine(baseDir, "sensors-dump.txt");
+        using var w = new StreamWriter(path, append: false);
+        w.WriteLine($"flux-display sensor dump {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        foreach (var hw in _computer.Hardware)
+        {
+            hw.Update();
+            w.WriteLine($"[{hw.HardwareType}] {hw.Name}");
+            foreach (var s in hw.Sensors)
+                w.WriteLine($"    {s.SensorType,-14} {s.Name,-40} {s.Value?.ToString("0.0") ?? "?"}");
+            foreach (var sub in hw.SubHardware)
+            {
+                sub.Update();
+                w.WriteLine($"  [{sub.HardwareType}] {sub.Name}");
+                foreach (var s in sub.Sensors)
+                    w.WriteLine($"    {s.SensorType,-14} {s.Name,-40} {s.Value?.ToString("0.0") ?? "?"}");
+            }
+        }
+        Log.Write($"Sensor dump written: {path}");
+    }
+
+    private async Task PollLoop()
+    {
+        var interval = TimeSpan.FromSeconds(Math.Clamp(_config.PollIntervalSeconds, 0.5, 60));
+        using var timer = new PeriodicTimer(interval);
+        while (await timer.WaitForNextTickAsync(_cts.Token))
+        {
+            try { Poll(); }
+            catch (Exception ex) { Log.Write($"Poll failed: {ex.Message}"); }
+        }
+    }
+
+    private void Poll()
+    {
+        foreach (var hw in _computer.Hardware)
+        {
+            hw.Update();
+            foreach (var sub in hw.SubHardware) sub.Update();
+        }
+        var f1 = Resolve(_config.Field1);
+        var f2 = Resolve(_config.Field2);
+        lock (_valuesLock) { _field1 = f1; _field2 = f2; }
+        Polled?.Invoke(f1, f2);
+    }
+
+    private double? Resolve(FieldConfig field)
+    {
+        if (!field.Enabled) return null;
+        var raw = ReadMetric(field.Metric);
+        if (raw == null) return null;
+        var scale = field.Scale ?? DefaultScale(field.Metric);
+        return raw.Value * scale;
+    }
+
+    /// <summary>Default multipliers bringing each metric into the panel's 0.0-99.9 envelope.</summary>
+    private static double DefaultScale(string metric) => metric switch
+    {
+        "cpu_clock" => 0.001,   // MHz -> GHz
+        "gpu_clock" => 0.001,   // MHz -> GHz
+        "gpu_power" => 0.1,     // W   -> x10 W
+        "fan_rpm"   => 0.01,    // RPM -> x100 RPM
+        _ => 1.0
+    };
+
+    private double? ReadMetric(string metric)
+    {
+        ISensor? sensor = metric switch
+        {
+            "cpu_temp"  => FindSensor(HardwareType.Cpu, SensorType.Temperature, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
+                           ?? FindSensor(HardwareType.Cpu, SensorType.Temperature, null),
+            "gpu_temp"  => FindGpuSensor(SensorType.Temperature, s => s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                           ?? FindGpuSensor(SensorType.Temperature, null),
+            "gpu_hotspot" => FindGpuSensor(SensorType.Temperature, s => s.Name.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase))
+                           ?? FindGpuSensor(SensorType.Temperature, null),
+            "cpu_load"  => FindSensor(HardwareType.Cpu, SensorType.Load, s => s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase))
+                           ?? FindSensor(HardwareType.Cpu, SensorType.Load, null),
+            "gpu_load"  => FindGpuSensor(SensorType.Load, s => s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                           ?? FindGpuSensor(SensorType.Load, null),
+            "cpu_clock" => FindSensor(HardwareType.Cpu, SensorType.Clock, s => s.Name.Contains("#1", StringComparison.OrdinalIgnoreCase))
+                           ?? FindSensor(HardwareType.Cpu, SensorType.Clock, null),
+            "gpu_clock" => FindGpuSensor(SensorType.Clock, s => s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                           ?? FindGpuSensor(SensorType.Clock, null),
+            "gpu_power" => FindGpuSensor(SensorType.Power, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
+                           ?? FindGpuSensor(SensorType.Power, null),
+            "ram_load"  => FindSensor(HardwareType.Memory, SensorType.Load, null),
+            "fan_rpm"   => FindSensor(HardwareType.Motherboard, SensorType.Fan, null)
+                           ?? FindSensor(HardwareType.SuperIO, SensorType.Fan, null),
+            _ => null
+        };
+        if (sensor?.Value is float v && !float.IsNaN(v)) return v;
+        if (sensor == null) Log.Write($"Metric '{metric}': no matching sensor found (check config / enable groups).");
+        return null;
+    }
+
+    private ISensor? FindSensor(HardwareType type, SensorType st, Func<ISensor, bool>? prefer)
+    {
+        var hw = _computer.Hardware.FirstOrDefault(h => h.HardwareType == type);
+        if (hw == null) return null;
+        var sensors = hw.Sensors.Where(s => s.SensorType == st).ToList();
+        return (prefer != null ? sensors.FirstOrDefault(prefer) : null) ?? sensors.FirstOrDefault();
+    }
+
+    private List<IHardware> OrderedGpus()
+    {
+        var gpus = _computer.Hardware
+            .Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
+            .ToList();
+
+        // Explicit override: GpuMatch = substring of the desired GPU's name (e.g. "RTX", "5070").
+        if (!string.IsNullOrWhiteSpace(_config.GpuMatch))
+        {
+            var m = gpus.FirstOrDefault(h => h.Name.Contains(_config.GpuMatch, StringComparison.OrdinalIgnoreCase));
+            if (m != null) return new List<IHardware> { m };
+            Log.Write($"GpuMatch '{_config.GpuMatch}' matched nothing; falling back to heuristic.");
+        }
+
+        // Heuristic: real discrete GPUs expose a "GPU Core" temperature; integrated GPUs
+        // (both Intel AND AMD, e.g. 'AMD Radeon(TM) Graphics' on Ryzen) typically don't.
+        return gpus
+            .OrderBy(h => h.Sensors.Any(s => s.SensorType == SensorType.Temperature
+                                          && s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase)) ? 0 : 1)
+            .ThenBy(h => h.HardwareType == HardwareType.GpuIntel ? 1 : 0)
+            .ToList();
+    }
+
+    private ISensor? FindGpuSensor(SensorType st, Func<ISensor, bool>? prefer)
+    {
+        var gpus = OrderedGpus();
+        if (gpus.Count == 0) return null;
+        var hw = gpus.Count > _config.GpuIndex ? gpus[_config.GpuIndex] : gpus[0];
+        var sensors = hw.Sensors.Where(s => s.SensorType == st).ToList();
+        return (prefer != null ? sensors.FirstOrDefault(prefer) : null) ?? sensors.FirstOrDefault();
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try { _poller?.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        try { _computer.Close(); } catch { }
+    }
+}
