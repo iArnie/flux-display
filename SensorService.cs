@@ -109,16 +109,13 @@ public sealed class SensorService : IDisposable
         w.WriteLine($"flux-display sensor dump {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         foreach (var hw in _computer.Hardware)
         {
-            hw.Update();
-            w.WriteLine($"[{hw.HardwareType}] {hw.Name}");
-            foreach (var s in hw.Sensors)
-                w.WriteLine($"    {s.SensorType,-14} {s.Name,-40} {s.Value?.ToString("0.0") ?? "?"}");
-            foreach (var sub in hw.SubHardware)
+            foreach (var (device, depth) in HardwareTree(hw))
             {
-                sub.Update();
-                w.WriteLine($"  [{sub.HardwareType}] {sub.Name}");
-                foreach (var s in sub.Sensors)
-                    w.WriteLine($"    {s.SensorType,-14} {s.Name,-40} {s.Value?.ToString("0.0") ?? "?"}");
+                device.Update();
+                var indent = new string(' ', depth * 2);
+                w.WriteLine($"{indent}[{device.HardwareType}] {device.Name}");
+                foreach (var s in device.Sensors)
+                    w.WriteLine($"{indent}    {s.SensorType,-14} {s.Name,-40} {s.Value?.ToString("0.0") ?? "?"}");
             }
         }
         Log.Write($"Sensor dump written: {path}");
@@ -159,7 +156,7 @@ public sealed class SensorService : IDisposable
     {
         foreach (var hw in _computer.Hardware)
         {
-            foreach (var device in HardwareTree(hw)) device.Update();
+            foreach (var (device, _) in HardwareTree(hw)) device.Update();
         }
         var f1 = Resolve(_config.Field1);
         var f2 = Resolve(_config.Field2);
@@ -212,7 +209,7 @@ public sealed class SensorService : IDisposable
             "fan_rpm"   => _computer.Hardware
                 .Where(h => h.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO)
                 .SelectMany(HardwareTree)
-                .SelectMany(h => h.Sensors)
+                .SelectMany(node => node.Device.Sensors)
                 .FirstOrDefault(s => s.SensorType == SensorType.Fan),
             _ => null
         };
@@ -227,12 +224,12 @@ public sealed class SensorService : IDisposable
         return sensor.Value is float v && float.IsFinite(v) ? v : null;
     }
 
-    private static IEnumerable<IHardware> HardwareTree(IHardware root)
+    private static IEnumerable<(IHardware Device, int Depth)> HardwareTree(IHardware root)
     {
-        yield return root;
+        yield return (root, 0);
         foreach (var child in root.SubHardware)
-            foreach (var device in HardwareTree(child))
-                yield return device;
+            foreach (var (device, depth) in HardwareTree(child))
+                yield return (device, depth + 1);
     }
 
     private ISensor? FindSensor(HardwareType type, SensorType st, Func<ISensor, bool>? prefer)
