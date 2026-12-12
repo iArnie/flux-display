@@ -6,7 +6,7 @@ namespace FluxDisplay;
 /// <summary>User configuration (flux-display.json next to the exe).</summary>
 public sealed class FieldConfig
 {
-    /// <summary>Metric id: cpu_temp, gpu_temp, cpu_load, gpu_load, cpu_clock, gpu_clock, gpu_power, ram_load, fan_rpm</summary>
+    /// <summary>Metric id. See AppConfig.Validate for supported values.</summary>
     public string Metric { get; set; } = "cpu_temp";
     /// <summary>Multiplier applied to the raw sensor value before display (e.g. 0.01 for fan RPM -> hundreds).</summary>
     public double? Scale { get; set; }   // null = metric default
@@ -41,26 +41,64 @@ public sealed class AppConfig
         var path = PathFor(baseDir);
         try
         {
-            if (File.Exists(path))
-            {
-                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path),
-                    new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, PropertyNameCaseInsensitive = true });
-                if (cfg != null) return cfg;
-            }
+            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path),
+                new JsonSerializerOptions { ReadCommentHandling = JsonCommentHandling.Skip, PropertyNameCaseInsensitive = true })
+                ?? throw new InvalidDataException("Expected a configuration object.");
+            cfg.Validate();
+            return cfg;
         }
-        catch (Exception ex)
+        catch (FileNotFoundException)
         {
-            Log.Write($"Config load failed ({ex.Message}); using defaults.");
+            var fresh = new AppConfig();
+            try { fresh.Write(baseDir, overwrite: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Write($"Cannot create '{path}'. Using in-memory defaults. {ex.Message}");
+            }
+            return fresh;
         }
-        var fresh = new AppConfig();
-        fresh.Save(baseDir);
-        return fresh;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            Log.Write($"Cannot load '{path}'. File preserved. Using in-memory defaults. {ex.Message}");
+            return new AppConfig();
+        }
     }
 
-    public void Save(string baseDir)
+    private void Validate()
     {
+        ValidateField(Field1, nameof(Field1));
+        ValidateField(Field2, nameof(Field2));
+        if (GpuIndex < 0) throw new InvalidDataException("GpuIndex cannot be negative.");
+        if (!double.IsFinite(PollIntervalSeconds) || PollIntervalSeconds is < 0.5 or > 60)
+            throw new InvalidDataException("PollIntervalSeconds must be between 0.5 and 60.");
+
+        static void ValidateField(FieldConfig? field, string name)
+        {
+            if (field is null) throw new InvalidDataException($"{name} cannot be null.");
+            if (field.Metric is not ("cpu_temp" or "gpu_temp" or "gpu_hotspot" or "cpu_load" or "gpu_load" or
+                "cpu_clock" or "gpu_clock" or "gpu_power" or "ram_load" or "fan_rpm"))
+                throw new InvalidDataException($"Unknown metric in {name}.");
+            if (field.Scale is double scale && !double.IsFinite(scale))
+                throw new InvalidDataException($"{name} scale must be finite.");
+        }
+    }
+
+    public void Save(string baseDir) => Write(baseDir, overwrite: true);
+
+    private void Write(string baseDir, bool overwrite)
+    {
+        Validate();
         var path = PathFor(baseDir);
-        File.WriteAllText(path, ToJsonTemplate());
+        var temp = Path.Combine(baseDir, Path.GetRandomFileName());
+        try
+        {
+            File.WriteAllText(temp, ToJsonTemplate());
+            File.Move(temp, path, overwrite);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     /// <summary>Shallow clone (for edit-then-commit flows like the settings dialog).</summary>
@@ -78,11 +116,11 @@ public sealed class AppConfig
     /// <summary>Config serialized as JSON-with-comments: full documentation inline, parser skips it.</summary>
     public string ToJsonTemplate() =>
         Header + $$$"""
-          "Field1": { "Metric": "{{{Field1.Metric}}}", "Enabled": {{{JsonBool(Field1.Enabled)}}}{{{ScaleLine(Field1)}}} },
-          "Field2": { "Metric": "{{{Field2.Metric}}}", "Enabled": {{{JsonBool(Field2.Enabled)}}}{{{ScaleLine(Field2)}}} },
+          "Field1": { "Metric": {{{JsonSerializer.Serialize(Field1.Metric)}}}, "Enabled": {{{JsonBool(Field1.Enabled)}}}{{{ScaleLine(Field1)}}} },
+          "Field2": { "Metric": {{{JsonSerializer.Serialize(Field2.Metric)}}}, "Enabled": {{{JsonBool(Field2.Enabled)}}}{{{ScaleLine(Field2)}}} },
 
           // Seconds between sensor polls (0.5-60). Display refresh is always 1 Hz (panel watchdog).
-          "PollIntervalSeconds": {{{PollIntervalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}}},
+          "PollIntervalSeconds": {{{JsonSerializer.Serialize(PollIntervalSeconds)}}},
 
           // GPU selection: by default the first GPU exposing a "GPU Core" temp sensor wins
           // (discrete cards do; integrated GPUs usually don't).
@@ -98,10 +136,10 @@ public sealed class AppConfig
     private static string JsonBool(bool b) => b ? "true" : "false";
 
     private static string ScaleLine(FieldConfig f) =>
-        f.Scale.HasValue ? $", \"Scale\": {f.Scale.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}" : "";
+        f.Scale.HasValue ? $", \"Scale\": {JsonSerializer.Serialize(f.Scale.Value)}" : "";
 
     private string GpuMatchLine() =>
-        string.IsNullOrWhiteSpace(GpuMatch) ? "// \"GpuMatch\": \"RTX\"," : $"\"GpuMatch\": \"{GpuMatch}\",";
+        string.IsNullOrWhiteSpace(GpuMatch) ? "// \"GpuMatch\": \"RTX\"," : $"\"GpuMatch\": {JsonSerializer.Serialize(GpuMatch)},";
 
     private const string Header = """
 {
