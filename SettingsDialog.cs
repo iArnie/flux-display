@@ -5,7 +5,7 @@ namespace FluxDisplay;
 
 /// <summary>
 /// Settings dialog (tray menu). Edits a clone of the config; on OK the caller
-/// commits it to disk (commented JSON template preserved) and offers a restart.
+/// saves it for the next launch. The autostart checkbox controls Windows immediately.
 /// Exists only while open, so it costs nothing at runtime.
 /// </summary>
 public sealed class SettingsDialog : Form
