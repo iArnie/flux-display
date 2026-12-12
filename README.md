@@ -36,34 +36,59 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | `cpu_clock` | CPU core clock | 0.001 | GHz |
 | `gpu_clock` | GPU core clock | 0.001 | GHz |
 | `gpu_power` | GPU package power | 0.1 | ×10 W |
-| `ram_load` | memory load | 1 | % (needs `EnableMemorySensors`) |
+| `ram_load` | physical RAM in use (`/ram`) | 1 | % (needs `EnableMemorySensors`) |
 | `fan_rpm` | first motherboard fan, including 0 RPM | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
 
 ## Run
 
 Requires Windows x64 and administrator privileges. Install [PawnIO](https://pawnio.eu/)
-for kernel-backed sensors, even if you previously installed iUnity. If PawnIO is
-missing, the tray app warns at startup and logs the problem. Other sensors can
-still work. Restart flux-display after installing the driver.
+for kernel-backed sensors, even if you previously installed iUnity. If flux-display
+cannot detect PawnIO, it logs a warning before starting the sensors. You’ll see
+the warning in the tray or in the startup error dialog. Other sensors may still
+work. Restart flux-display after installing PawnIO.
+
+Stop or uninstall the Antec iUnity service before launching flux-display.
+
+```cmd
+sc.exe stop "Antec iUnity Service"
+flux-display.exe
+```
+
+The tray menu provides status, settings, pause/resume, restart, sensor dump,
+configuration, log and exit options. Use **Dump sensors** to verify your readings.
+For RAM usage, look for **Memory** under **Total Memory**. If the physical load
+sensor is unavailable, the RAM field stays blank.
 
 ### Upgrading from v1.0.0
 
 Version 1.0.0 used LibreHardwareMonitor 0.9.4 and WinRing0. Microsoft
-[documents a security risk with WinRing0](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0).
-Exit the old tray app before replacing it and keep Defender enabled. If Windows
-still reports the old driver, check its location and which software owns it
-before removing any leftover service or file. The new build uses
-LibreHardwareMonitor 0.9.6 with PawnIO.
+[documents the WinRing0 security risk](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0).
+Use **Exit** on the old tray icon before replacing the executable. This lets the
+old version clean up its driver. Keep Defender enabled. The new build uses
+LibreHardwareMonitor 0.9.6 with PawnIO and leaves existing drivers alone.
 
-After restarting, use **Dump sensors** in the tray menu to check the sensor
-names and readings for your hardware.
+If the old version exited unexpectedly, check for a leftover driver from an
+**Administrator Command Prompt** before starting the new version.
 
 ```cmd
-sc.exe stop "Antec iUnity Service"     :: or uninstall iUnity entirely
-flux-display.exe
+sc.exe qc R0flux-display
+sc.exe query R0flux-display
 ```
 
-Tray icon: status, settings, pause/resume, restart, open config, view log, exit.
+- Error 1060 means the service is absent. Skip the service commands below.
+- If the service exists, check that `BINARY_PATH_NAME` points to
+  `flux-display.sys` in your old flux-display installation folder. Stop here if
+  the path differs, another tool uses the driver or you cannot verify ownership.
+- For a verified, running service, run `sc.exe stop R0flux-display`. Check
+  `sc.exe query R0flux-display` again and wait for `STOPPED` before continuing.
+  If the driver cannot stop, leave it in place and investigate.
+
+Only for the verified, stopped service, run
+`sc.exe delete R0flux-display`. Windows may [defer service deletion](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-delete)
+until open handles close. Restart Windows if needed and confirm that
+`sc.exe query R0flux-display` returns 1060. Once the service is gone, remove
+only a leftover `flux-display.sys` you can verify belongs to that old install.
+Leave PawnIO and other applications’ drivers in place.
 
 ## Build
 

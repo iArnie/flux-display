@@ -9,6 +9,8 @@ namespace FluxDisplay;
 /// </summary>
 public sealed class SensorService : IDisposable
 {
+    // LHM 0.9.6 exposes virtual memory (/vram) first. Both load sensors are named "Memory".
+    private static readonly Identifier PhysicalMemoryId = new("ram");
     private readonly Computer _computer;
     private readonly HashSet<string> _missingMetrics = new(StringComparer.Ordinal);
     private readonly AppConfig _config;
@@ -208,7 +210,9 @@ public sealed class SensorService : IDisposable
                            ?? FindGpuSensor(SensorType.Clock, null),
             "gpu_power" => FindGpuSensor(SensorType.Power, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
                            ?? FindGpuSensor(SensorType.Power, null),
-            "ram_load"  => FindSensor(HardwareType.Memory, SensorType.Load, null),
+            "ram_load"  => _computer.Hardware
+                .FirstOrDefault(h => h.HardwareType == HardwareType.Memory && h.Identifier == PhysicalMemoryId)
+                ?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load),
             "fan_rpm"   => _computer.Hardware
                 .Where(h => h.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO)
                 .SelectMany(HardwareTree)
