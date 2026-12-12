@@ -71,7 +71,13 @@ the distribution-size win without turning the executable into a time-delayed cor
 
 ## Config (`flux-display.json`, created on first run)
 
-Edit from the tray (Settings) or by hand:
+Edit from the tray (Settings) or by hand. If the file cannot be parsed or
+validated, flux-display logs the reason, leaves the file in place and runs on
+defaults. Correct the file before restarting. Explicitly saving in Settings
+replaces the existing file.
+
+Use a nonnegative GPU index, a poll interval from 0.5 to 60 seconds and finite
+numbers for any scale overrides. The default configuration looks like this.
 
 ```json
 {
