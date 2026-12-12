@@ -17,14 +17,9 @@ internal static class Program
         Log.Write("flux-display starting.");
 
         var config = AppConfig.Load(baseDir);
-        var display = new DisplayDriver();
         var sensors = new SensorService(config);
-
         var paused = false;
-        sensors.Polled += (f1, f2) =>
-        {
-            if (!paused) display.Set(f1, f2);
-        };
+        var display = new DisplayDriver(() => Volatile.Read(ref paused) ? (null, null) : sensors.Current);
 
         try
         {
@@ -43,8 +38,7 @@ internal static class Program
         using var tray = new TrayApp(config, baseDir,
             onPauseToggle: () =>
             {
-                paused = !paused;
-                if (paused) display.Set(null, null); // dark while paused
+                Volatile.Write(ref paused, !paused);
                 Log.Write(paused ? "Paused." : "Resumed.");
                 return paused;
             },

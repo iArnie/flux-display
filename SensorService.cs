@@ -17,18 +17,29 @@ public sealed class SensorService : IDisposable
     private readonly object _valuesLock = new();
     private double? _field1;
     private double? _field2;
+    private long _sampleTime;
+    private readonly TimeSpan _interval;
+    private readonly TimeProvider _clock;
 
     public (double? f1, double? f2) Current
     {
-        get { lock (_valuesLock) return (_field1, _field2); }
+        get
+        {
+            lock (_valuesLock)
+            {
+                if (_clock.GetElapsedTime(_sampleTime) >= _interval * 3)
+                    return (null, null);
+
+                return (_field1, _field2);
+            }
+        }
     }
 
-    /// <summary>Fired once per poll with fresh values.</summary>
-    public event Action<double?, double?>? Polled;
-
-    public SensorService(AppConfig config)
+    public SensorService(AppConfig config, TimeProvider? clock = null)
     {
         _config = config;
+        _clock = clock ?? TimeProvider.System;
+        _interval = TimeSpan.FromSeconds(Math.Clamp(config.PollIntervalSeconds, 0.5, 60));
         _computer = new Computer
         {
             IsCpuEnabled = true,
@@ -97,12 +108,24 @@ public sealed class SensorService : IDisposable
 
     private async Task PollLoop()
     {
-        var interval = TimeSpan.FromSeconds(Math.Clamp(_config.PollIntervalSeconds, 0.5, 60));
-        using var timer = new PeriodicTimer(interval);
+        long? lastError = null;
+        using var timer = new PeriodicTimer(_interval, _clock);
         while (await timer.WaitForNextTickAsync(_cts.Token))
         {
-            try { Poll(); }
-            catch (Exception ex) { Log.Write($"Poll failed: {ex.Message}"); }
+            try
+            {
+                Poll();
+                if (lastError.HasValue) Log.Write("Sensor polling recovered.");
+                lastError = null;
+            }
+            catch (Exception ex)
+            {
+                if (!lastError.HasValue || _clock.GetElapsedTime(lastError.Value) >= TimeSpan.FromMinutes(1))
+                {
+                    Log.Write($"Poll failed: {ex}");
+                    lastError = _clock.GetTimestamp();
+                }
+            }
         }
     }
 
@@ -115,8 +138,12 @@ public sealed class SensorService : IDisposable
         }
         var f1 = Resolve(_config.Field1);
         var f2 = Resolve(_config.Field2);
-        lock (_valuesLock) { _field1 = f1; _field2 = f2; }
-        Polled?.Invoke(f1, f2);
+        lock (_valuesLock)
+        {
+            _field1 = f1;
+            _field2 = f2;
+            _sampleTime = _clock.GetTimestamp();
+        }
     }
 
     private double? Resolve(FieldConfig field)

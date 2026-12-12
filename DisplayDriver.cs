@@ -10,14 +10,12 @@ namespace FluxDisplay;
 ///   [12]=checksum. 0xEE digit triplet = blank field. Panel blanks after ~1-2 s
 ///   without a packet -> we re-send at 1 Hz regardless of sensor poll rate.
 /// </summary>
-public sealed class DisplayDriver : IDisposable
+public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : IDisposable
 {
     private const int VID = 0x2022;
     private const int PID = 0x0522;
 
     private HidStream? _stream;
-    private readonly object _packetLock = new();
-    private byte[] _current = BuildReport(null, null);
     private readonly CancellationTokenSource _cts = new();
     private Task? _sender;
     private DateTime _lastOpenAttempt = DateTime.MinValue;
@@ -56,23 +54,17 @@ public sealed class DisplayDriver : IDisposable
         }
     }
 
-    /// <summary>Set the values to display (null = blank field). Values are clamped to 0.0-99.9.</summary>
-    public void Set(double? field1, double? field2)
-    {
-        lock (_packetLock) _current = BuildReport(field1, field2);
-    }
-
     private async Task SenderLoop()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         while (await timer.WaitForNextTickAsync(_cts.Token))
         {
             if (_stream == null) { TryOpen(); continue; }
-            byte[] snap;
-            lock (_packetLock) snap = _current;
+            // Recheck age at send time, even if the poller is stuck or we just reconnected.
+            var (f1, f2) = readFields();
             try
             {
-                _stream.Write(snap);
+                _stream.Write(BuildReport(f1, f2));
             }
             catch (Exception ex)
             {

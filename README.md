@@ -15,6 +15,8 @@ Protocol documented in [`PROTOCOL.md`](PROTOCOL.md) and verified on hardware.
   (the glass is a two-field `XX.X` segment display, range 0.0–99.9; any number works)
 - Configurable per-field metric, scale, and blanking (`flux-display.json`)
 - Independent sensor poll interval (display refresh stays 1 Hz to feed the panel watchdog)
+- Blanks the panel and tray readings after three poll intervals without a successful
+  sample. Readings return automatically on the next successful poll.
 - Holds the HID handle open (iUnity re-enumerates the device *every second*, seriously)
 - Correct clamping at 99.9
 - Optional fan RPM via the motherboard/SuperIO group, off by default because EC/SMBus
