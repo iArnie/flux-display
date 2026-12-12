@@ -35,7 +35,7 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | `gpu_clock` | GPU core clock | 0.001 | GHz |
 | `gpu_power` | GPU package power | 0.1 | ×10 W |
 | `ram_load` | memory load | 1 | % (needs `EnableMemorySensors`) |
-| `fan_rpm` | first fan | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
+| `fan_rpm` | first motherboard fan, including 0 RPM | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
 
 ## Run
 

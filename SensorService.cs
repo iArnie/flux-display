@@ -10,6 +10,7 @@ namespace FluxDisplay;
 public sealed class SensorService : IDisposable
 {
     private readonly Computer _computer;
+    private readonly HashSet<string> _missingMetrics = new(StringComparer.Ordinal);
     private readonly AppConfig _config;
     private readonly CancellationTokenSource _cts = new();
     private Task? _poller;
@@ -110,8 +111,7 @@ public sealed class SensorService : IDisposable
     {
         foreach (var hw in _computer.Hardware)
         {
-            hw.Update();
-            foreach (var sub in hw.SubHardware) sub.Update();
+            foreach (var device in HardwareTree(hw)) device.Update();
         }
         var f1 = Resolve(_config.Field1);
         var f2 = Resolve(_config.Field2);
@@ -159,13 +159,30 @@ public sealed class SensorService : IDisposable
             "gpu_power" => FindGpuSensor(SensorType.Power, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
                            ?? FindGpuSensor(SensorType.Power, null),
             "ram_load"  => FindSensor(HardwareType.Memory, SensorType.Load, null),
-            "fan_rpm"   => FindSensor(HardwareType.Motherboard, SensorType.Fan, null)
-                           ?? FindSensor(HardwareType.SuperIO, SensorType.Fan, null),
+            "fan_rpm"   => _computer.Hardware
+                .Where(h => h.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO)
+                .SelectMany(HardwareTree)
+                .SelectMany(h => h.Sensors)
+                .FirstOrDefault(s => s.SensorType == SensorType.Fan),
             _ => null
         };
-        if (sensor?.Value is float v && !float.IsNaN(v)) return v;
-        if (sensor == null) Log.Write($"Metric '{metric}': no matching sensor found (check config / enable groups).");
-        return null;
+        if (sensor == null)
+        {
+            if (_missingMetrics.Add(metric))
+                Log.Write($"Metric '{metric}': no matching sensor found (check config / enable groups).");
+            return null;
+        }
+
+        _missingMetrics.Remove(metric);
+        return sensor.Value is float v && float.IsFinite(v) ? v : null;
+    }
+
+    private static IEnumerable<IHardware> HardwareTree(IHardware root)
+    {
+        yield return root;
+        foreach (var child in root.SubHardware)
+            foreach (var device in HardwareTree(child))
+                yield return device;
     }
 
     private ISensor? FindSensor(HardwareType type, SensorType st, Func<ISensor, bool>? prefer)
