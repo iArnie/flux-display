@@ -67,17 +67,26 @@ Use **Exit** on the old tray icon before replacing the executable. This lets the
 old version clean up its driver. Keep Defender enabled. The new build uses
 LibreHardwareMonitor 0.9.6 with PawnIO and leaves existing drivers alone.
 
-If the old version exited unexpectedly, check for a leftover driver from an
-**Administrator Command Prompt** before starting the new version.
+Check for a leftover driver **on every upgrade from v1.0.0**, even after a
+clean exit. Before starting the new version, run these read-only checks in an
+**Administrator Command Prompt**. The examples assume the original executable
+name, `flux-display.exe`, and its driver file, `flux-display.sys`.
+
+**Renamed executable?** Use the name you ran v1.0.0 under. The old library
+normally prefixed the filename stem with `R0`, removed spaces and replaced
+dots with underscores for the service name. The driver filename usually kept
+the original stem. For example, `My Flux.1.exe` would normally use
+`R0MyFlux_1` and `My Flux.1.sys`. Substitute your verified names in the
+commands below. If you used multiple names, check each one separately.
 
 ```cmd
 sc.exe qc R0flux-display
 sc.exe query R0flux-display
 ```
 
-- Error 1060 means the service is absent. Skip the service commands below.
+- Error 1060 means that particular service is absent. Skip its service cleanup.
 - If the service exists, check that `BINARY_PATH_NAME` points to
-  `flux-display.sys` in your old flux-display installation folder. Stop here if
+  the expected `.sys` file in your old flux-display installation folder. Stop here if
   the path differs, another tool uses the driver or you cannot verify ownership.
 - For a verified, running service, run `sc.exe stop R0flux-display`. Check
   `sc.exe query R0flux-display` again and wait for `STOPPED` before continuing.
@@ -87,7 +96,7 @@ Only for the verified, stopped service, run
 `sc.exe delete R0flux-display`. Windows may [defer service deletion](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-delete)
 until open handles close. Restart Windows if needed and confirm that
 `sc.exe query R0flux-display` returns 1060. Once the service is gone, remove
-only a leftover `flux-display.sys` you can verify belongs to that old install.
+only the leftover driver file you can verify belongs to that old install.
 Leave PawnIO and other applications’ drivers in place.
 
 ## Build
