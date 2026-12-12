@@ -40,6 +40,8 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        // The sensor service and tray status keep their original snapshot until restart.
+        var savedConfig = config;
         using var tray = new TrayApp(config, baseDir,
             onPauseToggle: () =>
             {
@@ -52,18 +54,23 @@ internal static class Program
             onRestart: () => Application.Restart(),
             onShowSettings: () =>
             {
-                using var dlg = new SettingsDialog(config);
+                using var dlg = new SettingsDialog(savedConfig);
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                var d = dlg.Result;
-                config.Field1 = d.Field1; config.Field2 = d.Field2;
-                config.PollIntervalSeconds = d.PollIntervalSeconds;
-                config.GpuIndex = d.GpuIndex; config.GpuMatch = d.GpuMatch;
-                config.EnableMotherboardSensors = d.EnableMotherboardSensors;
-                config.EnableMemorySensors = d.EnableMemorySensors;
-                config.Save(baseDir);
-                Log.Write("Config saved via settings dialog.");
-                if (MessageBox.Show("Settings saved. Restart now to apply?", "flux-display",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                try
+                {
+                    dlg.Result.Save(baseDir);
+                    savedConfig = dlg.Result;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    Log.Write($"Settings save failed: {ex}");
+                    MessageBox.Show($"Could not save settings.\n{ex.Message}", "flux-display",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                Log.Write("Config saved. Display and polling changes pending restart.");
+                if (MessageBox.Show("Settings saved. Display and polling changes take effect on the next launch. " +
+                        "Restart now?", "flux-display", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     Application.Restart();
             },
             onDumpSensors: () => sensors.DumpSensors(baseDir),
