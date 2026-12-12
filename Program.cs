@@ -129,6 +129,15 @@ internal sealed class TrayApp : IDisposable
             Visible = true,
             ContextMenuStrip = menu
         };
+
+        // GPU and other user-mode readings can still work without the driver.
+        if (!LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled)
+        {
+            const string warning = "PawnIO was not detected. Some sensors may be unavailable. " +
+                                   "Install PawnIO from pawnio.eu and restart flux-display.";
+            Log.Write(warning);
+            _icon.ShowBalloonTip(10000, "flux-display", warning, ToolTipIcon.Warning);
+        }
     }
 
     public void Dispose()

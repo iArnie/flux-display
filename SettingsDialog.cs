@@ -13,8 +13,8 @@ public sealed class SettingsDialog : Form
     private static readonly (string Id, string Label)[] MetricChoices =
     {
         ("cpu_temp",    "cpu_temp: (temp, °C)"),
-        ("gpu_temp",    "gpu_temp: (edge temp, °C, whole ° NVDA)"),
-        ("gpu_hotspot", "gpu_hotspot: (hot spot, °C, decimals)"),
+        ("gpu_temp",    "gpu_temp: (edge temp, °C)"),
+        ("gpu_hotspot", "gpu_hotspot: (hot spot, °C if available)"),
         ("cpu_load",    "cpu_load: (load, %)"),
         ("gpu_load",    "gpu_load: (load, %)"),
         ("cpu_clock",   "cpu_clock: (clock, GHz)"),

@@ -27,8 +27,8 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | id | source | default scale | shows as |
 |---|---|---|---|
 | `cpu_temp` | CPU package temp | 1 | °C |
-| `gpu_temp` | GPU core (edge) temp | 1 | °C (whole °C on NVIDIA, NVAPI granularity) |
-| `gpu_hotspot` | GPU hot spot temp | 1 | °C (decimal resolution; reads hotter than edge) |
+| `gpu_temp` | GPU core (edge) temp | 1 | °C (resolution varies by GPU) |
+| `gpu_hotspot` | GPU hot spot temp | 1 | °C (when exposed by the GPU) |
 | `cpu_load` | CPU total load | 1 | % |
 | `gpu_load` | GPU core load | 1 | % |
 | `cpu_clock` | CPU core clock | 0.001 | GHz |
@@ -39,8 +39,22 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 
 ## Run
 
-Requires: Windows x64, admin (kernel sensor access), [PawnIO](https://pawnio.eu/)
-installed (already present if iUnity was ever installed).
+Requires Windows x64 and administrator privileges. Install [PawnIO](https://pawnio.eu/)
+for kernel-backed sensors, even if you previously installed iUnity. If PawnIO is
+missing, the tray app warns at startup and logs the problem. Other sensors can
+still work. Restart flux-display after installing the driver.
+
+### Upgrading from v1.0.0
+
+Version 1.0.0 used LibreHardwareMonitor 0.9.4 and WinRing0. Microsoft
+[documents a security risk with WinRing0](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0).
+Exit the old tray app before replacing it and keep Defender enabled. If Windows
+still reports the old driver, check its location and which software owns it
+before removing any leftover service or file. The new build uses
+LibreHardwareMonitor 0.9.6 with PawnIO.
+
+After restarting, use **Dump sensors** in the tray menu to check the sensor
+names and readings for your hardware.
 
 ```cmd
 sc.exe stop "Antec iUnity Service"     :: or uninstall iUnity entirely
