@@ -84,6 +84,12 @@ Edit from the tray (Settings) or by hand:
 
 Per-field `"Scale"` overrides the metric default.
 
+GPU temperatures require a matching `GPU Core` or `GPU Hot Spot` sensor.
+An unavailable temperature stays blank. Use **Dump sensors** to check the names
+exposed by your hardware. To pin a particular adapter, set `"GpuMatch": "RTX"`
+(or another unique name fragment). It overrides `GpuIndex`. If the requested
+adapter or index is absent, GPU fields stay blank until it is available.
+
 ## Autostart
 
 Easiest: tray > settings > tick **Start at logon** (creates the elevated Scheduled Task

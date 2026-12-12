@@ -144,10 +144,8 @@ public sealed class SensorService : IDisposable
         {
             "cpu_temp"  => FindSensor(HardwareType.Cpu, SensorType.Temperature, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
                            ?? FindSensor(HardwareType.Cpu, SensorType.Temperature, null),
-            "gpu_temp"  => FindGpuSensor(SensorType.Temperature, s => s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
-                           ?? FindGpuSensor(SensorType.Temperature, null),
-            "gpu_hotspot" => FindGpuSensor(SensorType.Temperature, s => s.Name.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase))
-                           ?? FindGpuSensor(SensorType.Temperature, null),
+            "gpu_temp"    => FindGpuTemperature("GPU Core"),
+            "gpu_hotspot" => FindGpuTemperature("GPU Hot Spot"),
             "cpu_load"  => FindSensor(HardwareType.Cpu, SensorType.Load, s => s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase))
                            ?? FindSensor(HardwareType.Cpu, SensorType.Load, null),
             "gpu_load"  => FindGpuSensor(SensorType.Load, s => s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
@@ -187,7 +185,8 @@ public sealed class SensorService : IDisposable
         {
             var m = gpus.FirstOrDefault(h => h.Name.Contains(_config.GpuMatch, StringComparison.OrdinalIgnoreCase));
             if (m != null) return new List<IHardware> { m };
-            Log.Write($"GpuMatch '{_config.GpuMatch}' matched nothing; falling back to heuristic.");
+            // A named GPU is an explicit choice. Never substitute a different adapter.
+            return new List<IHardware>();
         }
 
         // Heuristic: real discrete GPUs expose a "GPU Core" temperature; integrated GPUs
@@ -199,11 +198,23 @@ public sealed class SensorService : IDisposable
             .ToList();
     }
 
-    private ISensor? FindGpuSensor(SensorType st, Func<ISensor, bool>? prefer)
+    private IHardware? SelectedGpu()
     {
         var gpus = OrderedGpus();
         if (gpus.Count == 0) return null;
-        var hw = gpus.Count > _config.GpuIndex ? gpus[_config.GpuIndex] : gpus[0];
+        if (!string.IsNullOrWhiteSpace(_config.GpuMatch)) return gpus[0];
+        return gpus.ElementAtOrDefault(_config.GpuIndex);
+    }
+
+    // A temperature from another part of the board can look entirely plausible.
+    private ISensor? FindGpuTemperature(string name) =>
+        SelectedGpu()?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature &&
+            string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private ISensor? FindGpuSensor(SensorType st, Func<ISensor, bool>? prefer)
+    {
+        var hw = SelectedGpu();
+        if (hw == null) return null;
         var sensors = hw.Sensors.Where(s => s.SensorType == st).ToList();
         return (prefer != null ? sensors.FirstOrDefault(prefer) : null) ?? sensors.FirstOrDefault();
     }
