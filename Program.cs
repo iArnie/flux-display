@@ -34,6 +34,8 @@ internal static class Program
         catch (Exception ex)
         {
             Log.Write($"Startup failure: {ex}");
+            display.Dispose();
+            sensors.Dispose();
             MessageBox.Show($"flux-display failed to start:\n{ex.Message}\n\nSee flux-display.log",
                 "flux-display", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
@@ -66,17 +68,28 @@ internal static class Program
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     Application.Restart();
             },
-            onDumpSensors: () => sensors.DumpSensors(baseDir),
+            onDumpSensors: async () =>
+            {
+                try { await Task.Run(() => sensors.DumpSensors(baseDir)); }
+                catch (Exception ex)
+                {
+                    Log.Write($"Sensor dump failed: {ex}");
+                    MessageBox.Show($"Could not write the sensor dump.\n{ex.Message}", "flux-display",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            },
             getStatus: () =>
             {
                 var (f1, f2) = sensors.Current;
                 return $"{config.Field1.Metric}: {Fmt(f1)}   |   {config.Field2.Metric}: {Fmt(f2)}   |   display: {(display.Connected ? "ok" : "searching...")}";
             });
         Log.Write("Tray icon active.");
-        Application.Run();
-
-        sensors.Dispose();
-        display.Dispose();
+        try { Application.Run(); }
+        finally
+        {
+            display.Dispose();
+            sensors.Dispose();
+        }
         Log.Write("flux-display stopped.");
         return 0;
     }

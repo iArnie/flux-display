@@ -13,6 +13,7 @@ public sealed class SensorService : IDisposable
     private readonly AppConfig _config;
     private readonly CancellationTokenSource _cts = new();
     private Task? _poller;
+    private readonly object _hardwareLock = new();
 
     private readonly object _valuesLock = new();
     private double? _field1;
@@ -51,7 +52,15 @@ public sealed class SensorService : IDisposable
                   $"{(_config.EnableMemorySensors ? ", memory" : "")}).");
         Poll(); // prime
         LogSelection();
-        _poller = Task.Run(PollLoop);
+        _poller = Task.Run(RunPoller);
+    }
+
+    private async Task RunPoller()
+    {
+        try { await PollLoop(); }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Write($"Sensor poller stopped: {ex}"); }
+        finally { CloseComputer(); }
     }
 
     /// <summary>Confess which sensors we picked (and what we skipped) - for mis-selection debugging.</summary>
@@ -74,6 +83,14 @@ public sealed class SensorService : IDisposable
 
     /// <summary>Write the full hardware/sensor tree to sensors-dump.txt (tray menu).</summary>
     public void DumpSensors(string baseDir)
+    {
+        lock (_hardwareLock)
+        {
+            if (!_cts.IsCancellationRequested) WriteSensorDump(baseDir);
+        }
+    }
+
+    private void WriteSensorDump(string baseDir)
     {
         var path = Path.Combine(baseDir, "sensors-dump.txt");
         using var w = new StreamWriter(path, append: false);
@@ -107,6 +124,14 @@ public sealed class SensorService : IDisposable
     }
 
     private void Poll()
+    {
+        lock (_hardwareLock)
+        {
+            if (!_cts.IsCancellationRequested) PollHardware();
+        }
+    }
+
+    private void PollHardware()
     {
         foreach (var hw in _computer.Hardware)
         {
@@ -208,10 +233,21 @@ public sealed class SensorService : IDisposable
         return (prefer != null ? sensors.FirstOrDefault(prefer) : null) ?? sensors.FirstOrDefault();
     }
 
+    private void CloseComputer()
+    {
+        lock (_hardwareLock)
+        {
+            try { _computer.Close(); }
+            catch (Exception ex) { Log.Write($"Sensor close failed: {ex}"); }
+        }
+    }
+
     public void Dispose()
     {
-        _cts.Cancel();
-        try { _poller?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        try { _computer.Close(); } catch { }
+        _ = _cts.CancelAsync();
+        if (_poller == null)
+            CloseComputer(); // Startup failed before the worker took ownership.
+        else if (!_poller.Wait(TimeSpan.FromSeconds(2)))
+            Log.Write("Sensor I/O still running. The poller will close the computer when it returns.");
     }
 }

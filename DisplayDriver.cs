@@ -22,12 +22,30 @@ public sealed class DisplayDriver : IDisposable
     private Task? _sender;
     private DateTime _lastOpenAttempt = DateTime.MinValue;
 
-    public bool Connected => _stream != null;
+    public bool Connected => !_cts.IsCancellationRequested && Volatile.Read(ref _stream) != null;
 
-    public void Start()
+    public void Start() => _sender = Task.Run(RunSender);
+
+    private async Task RunSender()
     {
-        TryOpen();
-        _sender = Task.Run(SenderLoop);
+        try
+        {
+            if (_cts.IsCancellationRequested) return;
+            TryOpen();
+            await SenderLoop();
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Write($"Display sender stopped: {ex}"); }
+        finally
+        {
+            // Only this worker writes to or closes the stream, even after a slow write.
+            var stream = _stream;
+            Volatile.Write(ref _stream, null);
+            try { stream?.Write(BuildReport(null, null)); }
+            catch (Exception ex) { Log.Write($"Final display blank failed: {ex.Message}"); }
+            try { stream?.Dispose(); }
+            catch (Exception ex) { Log.Write($"Display close failed: {ex.Message}"); }
+        }
     }
 
     private void TryOpen()
@@ -40,19 +58,24 @@ public sealed class DisplayDriver : IDisposable
             if (device == null)
             {
                 if (_stream != null) Log.Write("Display device lost.");
-                _stream = null;
+                Volatile.Write(ref _stream, null);
                 return;
             }
             if (device.TryOpen(out var s))
             {
-                _stream = s;
+                if (_cts.IsCancellationRequested)
+                {
+                    s.Dispose();
+                    return;
+                }
+                Volatile.Write(ref _stream, s);
                 Log.Write("Display opened.");
             }
         }
         catch (Exception ex)
         {
             Log.Write($"Display open failed: {ex.Message}");
-            _stream = null;
+            Volatile.Write(ref _stream, null);
         }
     }
 
@@ -78,7 +101,7 @@ public sealed class DisplayDriver : IDisposable
             {
                 Log.Write($"Display write failed: {ex.Message}");
                 try { _stream.Dispose(); } catch { }
-                _stream = null; // reopen on next tick
+                Volatile.Write(ref _stream, null); // reopen on next tick
             }
         }
     }
@@ -113,10 +136,9 @@ public sealed class DisplayDriver : IDisposable
 
     public void Dispose()
     {
-        _cts.Cancel();
-        try { _sender?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        // leave the panel blank rather than frozen on a stale number
-        try { _stream?.Write(BuildReport(null, null)); } catch { }
-        try { _stream?.Dispose(); } catch { }
+        // CancelAsync keeps final I/O off the UI thread during cancellation.
+        _ = _cts.CancelAsync();
+        if (_sender?.Wait(TimeSpan.FromSeconds(2)) == false)
+            Log.Write("Display I/O still running. The sender will close the stream when it returns.");
     }
 }
