@@ -69,6 +69,20 @@ WinForms is not trim-safe. Do **not** force `PublishTrimmed=true`; hardware test
 that it strips framework types needed by the tray message loop. Compression gets most of
 the distribution-size win without turning the executable into a time-delayed corpse.
 
+## Regression tests
+
+From the repository root, run the suite with the .NET 8 SDK on Windows or Linux.
+
+```sh
+dotnet test tests/FluxDisplay.Tests.csproj -c Release
+```
+
+The tests compile the app's source against simulated sensors, a USB display and a tray.
+They use temporary files and need no administrator rights, drivers or hardware.
+The reconnect and shutdown tests exercise real worker timeouts, so allow about 20 seconds
+after restore. With LibreHardwareMonitor 0.9.6, the suite also checks physical RAM selection
+and PawnIO startup warnings. Verify real sensor readings and panel reconnects on Windows.
+
 ## Config (`flux-display.json`, created on first run)
 
 Edit from the tray (Settings) or by hand. If the file cannot be parsed or
