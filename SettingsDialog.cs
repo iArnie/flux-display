@@ -5,7 +5,7 @@ namespace FluxDisplay;
 
 /// <summary>
 /// Settings dialog (tray menu). Edits a clone of the config; on OK the caller
-/// commits it to disk (commented JSON template preserved) and offers a restart.
+/// saves it for the next launch. The autostart checkbox controls Windows immediately.
 /// Exists only while open, so it costs nothing at runtime.
 /// </summary>
 public sealed class SettingsDialog : Form
@@ -117,7 +117,7 @@ public sealed class SettingsDialog : Form
         layout.Controls.Add(metric, 1, row);
         var enabled = new CheckBox { Text = "On", Checked = f.Enabled, Anchor = AnchorStyles.Left };
         layout.Controls.Add(enabled, 2, row);
-        var scale = new TextBox { Text = f.Scale?.ToString("0.####") ?? "", PlaceholderText = "scale", Width = 50 };
+        var scale = new TextBox { Text = f.Scale?.ToString("R", System.Globalization.CultureInfo.InvariantCulture) ?? "", PlaceholderText = "scale", Width = 50 };
         layout.Controls.Add(scale, 3, row);
         return (metric, enabled, scale);
     }
@@ -134,6 +134,9 @@ public sealed class SettingsDialog : Form
         if (!double.TryParse(_f2Scale.Text, System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var s2) && _f2Scale.Text.Trim() != "")
             return Warn("Field 2 scale must be a number (or empty for default).");
+
+        if (!double.IsFinite(s1) || !double.IsFinite(s2))
+            return Warn("Scales must be finite numbers.");
 
         _draft.Field1.Metric = MetricChoices[_f1Metric.SelectedIndex].Id;
         _draft.Field1.Enabled = _f1Enabled.Checked;

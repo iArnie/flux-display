@@ -17,14 +17,9 @@ internal static class Program
         Log.Write("flux-display starting.");
 
         var config = AppConfig.Load(baseDir);
-        var display = new DisplayDriver();
         var sensors = new SensorService(config);
-
         var paused = false;
-        sensors.Polled += (f1, f2) =>
-        {
-            if (!paused) display.Set(f1, f2);
-        };
+        var display = new DisplayDriver(() => Volatile.Read(ref paused) ? (null, null) : sensors.Current);
 
         try
         {
@@ -34,17 +29,20 @@ internal static class Program
         catch (Exception ex)
         {
             Log.Write($"Startup failure: {ex}");
+            display.Dispose();
+            sensors.Dispose();
             MessageBox.Show($"flux-display failed to start:\n{ex.Message}\n\nSee flux-display.log",
                 "flux-display", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
 
         ApplicationConfiguration.Initialize();
+        // The sensor service and tray status keep their original snapshot until restart.
+        var savedConfig = config;
         using var tray = new TrayApp(config, baseDir,
             onPauseToggle: () =>
             {
-                paused = !paused;
-                if (paused) display.Set(null, null); // dark while paused
+                Volatile.Write(ref paused, !paused);
                 Log.Write(paused ? "Paused." : "Resumed.");
                 return paused;
             },
@@ -52,31 +50,47 @@ internal static class Program
             onRestart: () => Application.Restart(),
             onShowSettings: () =>
             {
-                using var dlg = new SettingsDialog(config);
+                using var dlg = new SettingsDialog(savedConfig);
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                var d = dlg.Result;
-                config.Field1 = d.Field1; config.Field2 = d.Field2;
-                config.PollIntervalSeconds = d.PollIntervalSeconds;
-                config.GpuIndex = d.GpuIndex; config.GpuMatch = d.GpuMatch;
-                config.EnableMotherboardSensors = d.EnableMotherboardSensors;
-                config.EnableMemorySensors = d.EnableMemorySensors;
-                config.Save(baseDir);
-                Log.Write("Config saved via settings dialog.");
-                if (MessageBox.Show("Settings saved. Restart now to apply?", "flux-display",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                try
+                {
+                    dlg.Result.Save(baseDir);
+                    savedConfig = dlg.Result;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    Log.Write($"Settings save failed: {ex}");
+                    MessageBox.Show($"Could not save settings.\n{ex.Message}", "flux-display",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                Log.Write("Config saved. Display and polling changes pending restart.");
+                if (MessageBox.Show("Settings saved. Display and polling changes take effect on the next launch. " +
+                        "Restart now?", "flux-display", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     Application.Restart();
             },
-            onDumpSensors: () => sensors.DumpSensors(baseDir),
+            onDumpSensors: async () =>
+            {
+                try { await Task.Run(() => sensors.DumpSensors(baseDir)); }
+                catch (Exception ex)
+                {
+                    Log.Write($"Sensor dump failed: {ex}");
+                    MessageBox.Show($"Could not write the sensor dump.\n{ex.Message}", "flux-display",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            },
             getStatus: () =>
             {
                 var (f1, f2) = sensors.Current;
                 return $"{config.Field1.Metric}: {Fmt(f1)}   |   {config.Field2.Metric}: {Fmt(f2)}   |   display: {(display.Connected ? "ok" : "searching...")}";
             });
         Log.Write("Tray icon active.");
-        Application.Run();
-
-        sensors.Dispose();
-        display.Dispose();
+        try { Application.Run(); }
+        finally
+        {
+            display.Dispose();
+            sensors.Dispose();
+        }
         Log.Write("flux-display stopped.");
         return 0;
     }

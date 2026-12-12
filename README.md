@@ -15,6 +15,8 @@ Protocol documented in [`PROTOCOL.md`](PROTOCOL.md) and verified on hardware.
   (the glass is a two-field `XX.X` segment display, range 0.0–99.9; any number works)
 - Configurable per-field metric, scale, and blanking (`flux-display.json`)
 - Independent sensor poll interval (display refresh stays 1 Hz to feed the panel watchdog)
+- Blanks the panel and tray readings after three poll intervals without a successful
+  sample. Readings return automatically on the next successful poll.
 - Holds the HID handle open (iUnity re-enumerates the device *every second*, seriously)
 - Correct clamping at 99.9
 - Optional fan RPM via the motherboard/SuperIO group, off by default because EC/SMBus
@@ -35,7 +37,7 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | `gpu_clock` | GPU core clock | 0.001 | GHz |
 | `gpu_power` | GPU package power | 0.1 | ×10 W |
 | `ram_load` | memory load | 1 | % (needs `EnableMemorySensors`) |
-| `fan_rpm` | first fan | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
+| `fan_rpm` | first motherboard fan, including 0 RPM | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
 
 ## Run
 
@@ -83,7 +85,13 @@ the distribution-size win without turning the executable into a time-delayed cor
 
 ## Config (`flux-display.json`, created on first run)
 
-Edit from the tray (Settings) or by hand:
+Edit from the tray (Settings) or by hand. If the file cannot be parsed or
+validated, flux-display logs the reason, leaves the file in place and runs on
+defaults. Correct the file before restarting. Explicitly saving in Settings
+replaces the existing file.
+
+Use a nonnegative GPU index, a poll interval from 0.5 to 60 seconds and finite
+numbers for any scale overrides. The default configuration looks like this.
 
 ```json
 {
@@ -97,6 +105,12 @@ Edit from the tray (Settings) or by hand:
 ```
 
 Per-field `"Scale"` overrides the metric default.
+
+GPU temperatures require a matching `GPU Core` or `GPU Hot Spot` sensor.
+An unavailable temperature stays blank. Use **Dump sensors** to check the names
+exposed by your hardware. To pin a particular adapter, set `"GpuMatch": "RTX"`
+(or another unique name fragment). It overrides `GpuIndex`. If the requested
+adapter or index is absent, GPU fields stay blank until it is available.
 
 ## Autostart
 

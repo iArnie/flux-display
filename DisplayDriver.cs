@@ -10,24 +10,40 @@ namespace FluxDisplay;
 ///   [12]=checksum. 0xEE digit triplet = blank field. Panel blanks after ~1-2 s
 ///   without a packet -> we re-send at 1 Hz regardless of sensor poll rate.
 /// </summary>
-public sealed class DisplayDriver : IDisposable
+public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : IDisposable
 {
     private const int VID = 0x2022;
     private const int PID = 0x0522;
 
     private HidStream? _stream;
-    private readonly object _packetLock = new();
-    private byte[] _current = BuildReport(null, null);
     private readonly CancellationTokenSource _cts = new();
     private Task? _sender;
     private DateTime _lastOpenAttempt = DateTime.MinValue;
 
-    public bool Connected => _stream != null;
+    public bool Connected => !_cts.IsCancellationRequested && Volatile.Read(ref _stream) != null;
 
-    public void Start()
+    public void Start() => _sender = Task.Run(RunSender);
+
+    private async Task RunSender()
     {
-        TryOpen();
-        _sender = Task.Run(SenderLoop);
+        try
+        {
+            if (_cts.IsCancellationRequested) return;
+            TryOpen();
+            await SenderLoop();
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Write($"Display sender stopped: {ex}"); }
+        finally
+        {
+            // Only this worker writes to or closes the stream, even after a slow write.
+            var stream = _stream;
+            Volatile.Write(ref _stream, null);
+            try { stream?.Write(BuildReport(null, null)); }
+            catch (Exception ex) { Log.Write($"Final display blank failed: {ex.Message}"); }
+            try { stream?.Dispose(); }
+            catch (Exception ex) { Log.Write($"Display close failed: {ex.Message}"); }
+        }
     }
 
     private void TryOpen()
@@ -40,26 +56,25 @@ public sealed class DisplayDriver : IDisposable
             if (device == null)
             {
                 if (_stream != null) Log.Write("Display device lost.");
-                _stream = null;
+                Volatile.Write(ref _stream, null);
                 return;
             }
             if (device.TryOpen(out var s))
             {
-                _stream = s;
+                if (_cts.IsCancellationRequested)
+                {
+                    s.Dispose();
+                    return;
+                }
+                Volatile.Write(ref _stream, s);
                 Log.Write("Display opened.");
             }
         }
         catch (Exception ex)
         {
             Log.Write($"Display open failed: {ex.Message}");
-            _stream = null;
+            Volatile.Write(ref _stream, null);
         }
-    }
-
-    /// <summary>Set the values to display (null = blank field). Values are clamped to 0.0-99.9.</summary>
-    public void Set(double? field1, double? field2)
-    {
-        lock (_packetLock) _current = BuildReport(field1, field2);
     }
 
     private async Task SenderLoop()
@@ -68,17 +83,17 @@ public sealed class DisplayDriver : IDisposable
         while (await timer.WaitForNextTickAsync(_cts.Token))
         {
             if (_stream == null) { TryOpen(); continue; }
-            byte[] snap;
-            lock (_packetLock) snap = _current;
+            // Recheck age at send time, even if the poller is stuck or we just reconnected.
+            var (f1, f2) = readFields();
             try
             {
-                _stream.Write(snap);
+                _stream.Write(BuildReport(f1, f2));
             }
             catch (Exception ex)
             {
                 Log.Write($"Display write failed: {ex.Message}");
                 try { _stream.Dispose(); } catch { }
-                _stream = null; // reopen on next tick
+                Volatile.Write(ref _stream, null); // reopen on next tick
             }
         }
     }
@@ -113,10 +128,9 @@ public sealed class DisplayDriver : IDisposable
 
     public void Dispose()
     {
-        _cts.Cancel();
-        try { _sender?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        // leave the panel blank rather than frozen on a stale number
-        try { _stream?.Write(BuildReport(null, null)); } catch { }
-        try { _stream?.Dispose(); } catch { }
+        // CancelAsync keeps final I/O off the UI thread during cancellation.
+        _ = _cts.CancelAsync();
+        if (_sender?.Wait(TimeSpan.FromSeconds(2)) == false)
+            Log.Write("Display I/O still running. The sender will close the stream when it returns.");
     }
 }
