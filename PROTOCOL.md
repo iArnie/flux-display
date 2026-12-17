@@ -27,7 +27,8 @@ The display accepts a 13-byte HID report: one report-ID byte followed by a 12-by
 ```
 
 - Put `0xEE` in all three digits of a field to blank that field.
-- The display has a roughly 1-2 second watchdog and must receive a report every second.
+- The panel blanks after roughly 1–2 seconds without a report. Flux Display targets
+  one report every 500 ms to leave room for scheduling and USB delays.
 - The glass is a fixed two-field `XX.X` segmented display. It supports digits 0-9 only.
 - Values must be scaled into `0.0-99.9`; flux-display clamps values above 99.9.
 
