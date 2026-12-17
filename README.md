@@ -29,27 +29,80 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | id | source | default scale | shows as |
 |---|---|---|---|
 | `cpu_temp` | CPU package temp | 1 | °C |
-| `gpu_temp` | GPU core (edge) temp | 1 | °C (whole °C on NVIDIA, NVAPI granularity) |
-| `gpu_hotspot` | GPU hot spot temp | 1 | °C (decimal resolution; reads hotter than edge) |
+| `gpu_temp` | GPU core (edge) temp | 1 | °C (resolution varies by GPU) |
+| `gpu_hotspot` | GPU hot spot temp | 1 | °C (when exposed by the GPU) |
 | `cpu_load` | CPU total load | 1 | % |
 | `gpu_load` | GPU core load | 1 | % |
 | `cpu_clock` | CPU core clock | 0.001 | GHz |
 | `gpu_clock` | GPU core clock | 0.001 | GHz |
 | `gpu_power` | GPU package power | 0.1 | ×10 W |
-| `ram_load` | memory load | 1 | % (needs `EnableMemorySensors`) |
+| `ram_load` | physical RAM in use (`/ram`) | 1 | % (needs `EnableMemorySensors`) |
 | `fan_rpm` | first motherboard fan, including 0 RPM | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
 
 ## Run
 
-Requires: Windows x64, admin (kernel sensor access), [PawnIO](https://pawnio.eu/)
-installed (already present if iUnity was ever installed).
+Requires Windows x64 and administrator privileges. Install [PawnIO](https://pawnio.eu/)
+for kernel-backed sensors, even if you previously installed iUnity. If flux-display
+cannot detect PawnIO, it logs a warning before starting the sensors. You’ll see
+the warning in the tray or in the startup error dialog. Other sensors may still
+work. Restart flux-display after installing PawnIO.
+
+Without PawnIO, some CPUs report 0 °C when the temperature is unavailable.
+In that case the CPU field stays blank and the tray shows `--.-`. **Dump sensors**
+keeps the raw reading for diagnosis. Zero values for other metrics, such as
+CPU load or fan speed, still display normally.
+
+Stop or uninstall the Antec iUnity service before launching flux-display.
 
 ```cmd
-sc.exe stop "Antec iUnity Service"     :: or uninstall iUnity entirely
+sc.exe stop "Antec iUnity Service"
 flux-display.exe
 ```
 
-Tray icon: status, settings, pause/resume, restart, open config, view log, exit.
+The tray menu provides status, settings, pause/resume, restart, sensor dump,
+configuration, log and exit options. Use **Dump sensors** to verify your readings.
+For RAM usage, look for **Memory** under **Total Memory**. If the physical load
+sensor is unavailable, the RAM field stays blank.
+
+### Upgrading from v1.0.0
+
+Version 1.0.0 used LibreHardwareMonitor 0.9.4 and WinRing0. Microsoft
+[documents the WinRing0 security risk](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/microsoft-defender-antivirus-alert-vulnerabledriver-winnt-winring0).
+Use **Exit** on the old tray icon before replacing the executable. This lets the
+old version clean up its driver. Keep Defender enabled. The new build uses
+LibreHardwareMonitor 0.9.6 with PawnIO and leaves existing drivers alone.
+
+Check for a leftover driver **on every upgrade from v1.0.0**, even after a
+clean exit. Before starting the new version, run these read-only checks in an
+**Administrator Command Prompt**. The examples assume the original executable
+name, `flux-display.exe`, and its driver file, `flux-display.sys`.
+
+**Renamed executable?** Use the name you ran v1.0.0 under. The old library
+normally prefixed the filename stem with `R0`, removed spaces and replaced
+dots with underscores for the service name. The driver filename usually kept
+the original stem. For example, `My Flux.1.exe` would normally use
+`R0MyFlux_1` and `My Flux.1.sys`. Substitute your verified names in the
+commands below. If you used multiple names, check each one separately.
+
+```cmd
+sc.exe qc R0flux-display
+sc.exe query R0flux-display
+```
+
+- Error 1060 means that particular service is absent. Skip its service cleanup.
+- If the service exists, check that `BINARY_PATH_NAME` points to
+  the expected `.sys` file in your old flux-display installation folder. Stop here if
+  the path differs, another tool uses the driver or you cannot verify ownership.
+- For a verified, running service, run `sc.exe stop R0flux-display`. Check
+  `sc.exe query R0flux-display` again and wait for `STOPPED` before continuing.
+  If the driver cannot stop, leave it in place and investigate.
+
+Only for the verified, stopped service, run
+`sc.exe delete R0flux-display`. Windows may [defer service deletion](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-delete)
+until open handles close. Restart Windows if needed and confirm that
+`sc.exe query R0flux-display` returns 1060. Once the service is gone, remove
+only the leftover driver file you can verify belongs to that old install.
+Leave PawnIO and other applications’ drivers in place.
 
 ## Build
 

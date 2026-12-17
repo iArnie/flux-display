@@ -148,8 +148,8 @@ public sealed class AppConfig
   // Available metrics for Field1/Field2 "Metric" (panel shows two XX.X fields, 0.0-99.9):
   //
   //   "cpu_temp"     CPU temp (Tctl/Tdie or Package)        deg C
-  //   "gpu_temp"     GPU edge temp                          deg C  (whole degrees on NVIDIA - NVAPI limit)
-  //   "gpu_hotspot"  GPU hot spot temp                      deg C  (decimal resolution, reads hotter)
+  //   "gpu_temp"     GPU edge temp                          deg C  (resolution varies by GPU)
+  //   "gpu_hotspot"  GPU hot spot temp                      deg C  (when exposed by the GPU)
   //   "cpu_load"     CPU total load                         %
   //   "gpu_load"     GPU core load                          %
   //   "cpu_clock"    CPU core clock                         GHz    (default scale 0.001 from MHz)
