@@ -8,31 +8,50 @@ namespace FluxDisplay;
 ///   13-byte report: [0]=0x00 reportID, [1..2]=55 AA sync, [3..4]=01 01 (strictly validated),
 ///   [5]=0x06 (ignored by firmware), [6..8]=field1 digits, [9..11]=field2 digits,
 ///   [12]=checksum. 0xEE digit triplet = blank field. Panel blanks after ~1-2 s
-///   without a packet -> we re-send at 1 Hz regardless of sensor poll rate.
+///   without a packet, so we refresh twice a second regardless of sensor poll rate.
 /// </summary>
-public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : IDisposable
+public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields, TimeProvider? clock = null)
+    : IDisposable
 {
     private const int VID = 0x2022;
     private const int PID = 0x0522;
 
+    internal static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(500);
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private HidStream? _stream;
     private readonly CancellationTokenSource _cts = new();
-    private Task? _sender;
-    private DateTime _lastOpenAttempt = DateTime.MinValue;
+    private Thread? _sender;
+    private long? _lastOpenAttempt;
+    private long? _lastReport;
+    private long? _lastWarning;
 
     public bool Connected => !_cts.IsCancellationRequested && Volatile.Read(ref _stream) != null;
 
-    public void Start() => _sender = Task.Run(RunSender);
+    public void Start()
+    {
+        // A busy thread pool must not hold up the panel watchdog.
+        _sender = new Thread(RunSender) { IsBackground = true, Name = "Flux display" };
+        _sender.Start();
+    }
 
-    private async Task RunSender()
+    private void RunSender()
     {
         try
         {
-            if (_cts.IsCancellationRequested) return;
-            TryOpen();
-            await SenderLoop();
+            while (!_cts.IsCancellationRequested)
+            {
+                if (_stream == null) TryOpen();
+                if (_cts.IsCancellationRequested) break;
+
+                var tick = _clock.GetTimestamp();
+                if (_stream != null) SendReport(_stream);
+
+                // Include write time in the period. Never replay missed ticks.
+                var remaining = RefreshInterval - _clock.GetElapsedTime(tick);
+                if (remaining > TimeSpan.Zero &&
+                    _cts.Token.WaitHandle.WaitOne((int)Math.Ceiling(remaining.TotalMilliseconds))) break;
+            }
         }
-        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
         catch (Exception ex) { Log.Write($"Display sender stopped: {ex}"); }
         finally
         {
@@ -48,17 +67,13 @@ public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : I
 
     private void TryOpen()
     {
-        if ((DateTime.UtcNow - _lastOpenAttempt).TotalSeconds < 5) return; // backoff
-        _lastOpenAttempt = DateTime.UtcNow;
+        var start = _clock.GetTimestamp();
+        if (_lastOpenAttempt is long last && _clock.GetElapsedTime(last, start).TotalSeconds < 5) return;
+        _lastOpenAttempt = start;
         try
         {
             var device = DeviceList.Local.GetHidDevices(VID, PID).FirstOrDefault();
-            if (device == null)
-            {
-                if (_stream != null) Log.Write("Display device lost.");
-                Volatile.Write(ref _stream, null);
-                return;
-            }
+            if (device == null) return;
             if (device.TryOpen(out var s))
             {
                 if (_cts.IsCancellationRequested)
@@ -66,8 +81,9 @@ public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : I
                     s.Dispose();
                     return;
                 }
+                _lastReport = null; // Time offline is not a missed refresh.
                 Volatile.Write(ref _stream, s);
-                Log.Write("Display opened.");
+                Log.Write($"Display opened. Discovery and open took {_clock.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
             }
         }
         catch (Exception ex)
@@ -77,25 +93,35 @@ public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : I
         }
     }
 
-    private async Task SenderLoop()
+    private void SendReport(HidStream stream)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        while (await timer.WaitForNextTickAsync(_cts.Token))
+        // Recheck age at send time, even if the poller is stuck or we just reconnected.
+        var (f1, f2) = readFields();
+        var report = BuildReport(f1, f2);
+        var start = _clock.GetTimestamp();
+        try
         {
-            if (_stream == null) { TryOpen(); continue; }
-            // Recheck age at send time, even if the poller is stuck or we just reconnected.
-            var (f1, f2) = readFields();
-            try
-            {
-                _stream.Write(BuildReport(f1, f2));
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"Display write failed: {ex.Message}");
-                try { _stream.Dispose(); } catch { }
-                Volatile.Write(ref _stream, null); // reopen on next tick
-            }
+            stream.Write(report);
         }
+        catch (Exception ex)
+        {
+            Log.Write($"Display write failed: {ex.Message} (after {_clock.GetElapsedTime(start).TotalMilliseconds:F0} ms)");
+            try { stream.Dispose(); } catch { }
+            Volatile.Write(ref _stream, null);
+            return;
+        }
+
+        var end = _clock.GetTimestamp();
+        var write = _clock.GetElapsedTime(start, end);
+        var gap = _lastReport is long previous ? _clock.GetElapsedTime(previous, end) : (TimeSpan?)null;
+        _lastReport = end;
+        if (write < RefreshInterval && (gap == null || gap < RefreshInterval * 2)) return;
+
+        // Limit disk writes during a prolonged slowdown.
+        if (_lastWarning is long warned && _clock.GetElapsedTime(warned, end).TotalSeconds < 30) return;
+        _lastWarning = end;
+        var interval = gap is TimeSpan elapsed ? $"{elapsed.TotalMilliseconds:F0} ms" : "first report";
+        Log.Write($"Display report delayed. Gap: {interval}, HID write: {write.TotalMilliseconds:F0} ms.");
     }
 
     internal static byte[] BuildReport(double? field1, double? field2)
@@ -128,9 +154,8 @@ public sealed class DisplayDriver(Func<(double? f1, double? f2)> readFields) : I
 
     public void Dispose()
     {
-        // CancelAsync keeps final I/O off the UI thread during cancellation.
-        _ = _cts.CancelAsync();
-        if (_sender?.Wait(TimeSpan.FromSeconds(2)) == false)
+        _cts.Cancel(); // Wake the sender. It still owns all HID I/O.
+        if (_sender?.Join(TimeSpan.FromSeconds(2)) == false)
             Log.Write("Display I/O still running. The sender will close the stream when it returns.");
     }
 }
