@@ -228,7 +228,13 @@ public sealed class SensorService : IDisposable
         }
 
         _missingMetrics.Remove(metric);
-        return sensor.Value is float v && float.IsFinite(v) ? v : null;
+        if (sensor.Value is not float value || !float.IsFinite(value)) return null;
+
+        // Without PawnIO, LibreHardwareMonitor can report 0 °C for an unreadable Ryzen sensor.
+        if (metric == "cpu_temp" && value == 0 && !LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled)
+            return null;
+
+        return value;
     }
 
     private static IEnumerable<IHardware> HardwareTree(IHardware root)

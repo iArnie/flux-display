@@ -47,6 +47,11 @@ cannot detect PawnIO, it logs a warning before starting the sensors. You’ll se
 the warning in the tray or in the startup error dialog. Other sensors may still
 work. Restart flux-display after installing PawnIO.
 
+Without PawnIO, some CPUs report 0 °C when the temperature is unavailable.
+In that case the CPU field stays blank and the tray shows `--.-`. **Dump sensors**
+keeps the raw reading for diagnosis. Zero values for other metrics, such as
+CPU load or fan speed, still display normally.
+
 Stop or uninstall the Antec iUnity service before launching flux-display.
 
 ```cmd
