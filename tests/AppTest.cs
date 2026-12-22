@@ -33,6 +33,7 @@ public abstract class AppTest : IDisposable
         Application.OnRun = NotifyIcon.OpenSettings = null;
         MessageBox.Error = NotifyIcon.Warning = null;
         SettingsDialog.Edit = null;
+        Autostart.RunTool = _ => (1, "");
     }
 
     protected static int RunApp() => (int)typeof(Program)

@@ -12,9 +12,9 @@
          construction at runtime. Do not re-enable without full GUI smoke tests. -->
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <RootNamespace>FluxDisplay</RootNamespace>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\flux-display.ico</ApplicationIcon>
@@ -25,5 +25,18 @@
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
   </ItemGroup>
+
+  <!-- WPF and Unix libraries that this WinForms app never loads. A single-file app unpacks
+       bundled native libraries to a user-writable folder and then searches that folder,
+       even when it runs elevated. With none bundled, nothing is unpacked. -->
+  <Target Name="DropUnusedNativeLibraries" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="
+        '%(Filename)' == 'D3DCompiler_47_cor3' or '%(Filename)' == 'PenImc_cor3' or
+        '%(Filename)' == 'PresentationNative_cor3' or '%(Filename)' == 'wpfgfx_cor3' or
+        '%(Filename)' == 'vcruntime140_cor3' or '%(Filename)' == 'MonoPosixHelper' or
+        '%(Filename)' == 'libMonoPosixHelper'" />
+    </ItemGroup>
+  </Target>
 
 </Project>
