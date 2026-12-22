@@ -19,7 +19,7 @@ public sealed class AppConfig
     public FieldConfig Field1 { get; set; } = new() { Metric = "cpu_temp" };
     public FieldConfig Field2 { get; set; } = new() { Metric = "gpu_temp" };
 
-    /// <summary>Sensor poll interval (seconds). Display refresh is always 1 Hz (panel watchdog).</summary>
+    /// <summary>Sensor poll interval (seconds). Display refresh targets 2 Hz (panel watchdog).</summary>
     public double PollIntervalSeconds { get; set; } = 2.0;
 
     /// <summary>Which GPU to read when several exist (0 = first after discrete-first ordering).</summary>
@@ -119,7 +119,7 @@ public sealed class AppConfig
           "Field1": { "Metric": {{{JsonSerializer.Serialize(Field1.Metric)}}}, "Enabled": {{{JsonBool(Field1.Enabled)}}}{{{ScaleLine(Field1)}}} },
           "Field2": { "Metric": {{{JsonSerializer.Serialize(Field2.Metric)}}}, "Enabled": {{{JsonBool(Field2.Enabled)}}}{{{ScaleLine(Field2)}}} },
 
-          // Seconds between sensor polls (0.5-60). Display refresh is always 1 Hz (panel watchdog).
+          // Seconds between sensor polls (0.5-60). Display refresh targets 2 Hz (panel watchdog).
           "PollIntervalSeconds": {{{JsonSerializer.Serialize(PollIntervalSeconds)}}},
 
           // GPU selection: by default the first GPU exposing a "GPU Core" temp sensor wins

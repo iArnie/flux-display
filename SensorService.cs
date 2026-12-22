@@ -4,8 +4,8 @@ namespace FluxDisplay;
 
 /// <summary>
 /// Sensor acquisition via LibreHardwareMonitor with the PawnIO kernel backend.
-/// Only the hardware groups requested in config
-/// are enabled; poll interval is config-driven and independent of the 1 Hz display refresh.
+/// Only the configured hardware groups are enabled. Sensor polling runs
+/// independently of the display refresh.
 /// </summary>
 public sealed class SensorService : IDisposable
 {

@@ -14,13 +14,19 @@ Protocol documented in [`PROTOCOL.md`](PROTOCOL.md) and verified on hardware.
 - Shows any two metrics the panel can hold, not just CPU/GPU temp
   (the glass is a two-field `XX.X` segment display, range 0.0–99.9; any number works)
 - Configurable per-field metric, scale, and blanking (`flux-display.json`)
-- Independent sensor poll interval (display refresh stays 1 Hz to feed the panel watchdog)
+- A dedicated thread sends a report every 500 ms, independently of sensor polling
 - Blanks the panel and tray readings after three poll intervals without a successful
   sample. Readings return automatically on the next successful poll.
 - Holds the HID handle open (iUnity re-enumerates the device *every second*, seriously)
 - Correct clamping at 99.9
 - Optional fan RPM via the motherboard/SuperIO group, off by default because EC/SMBus
   polling is the expensive kind; you opt in knowingly
+
+If the display blinks, open **View log** and look for `Display report delayed`.
+The log shows the gap between completed reports and how long the last USB write took.
+A gap of at least 1 second or a write taking at least 500 ms triggers a warning,
+at most once every 30 seconds. A large gap with a short write indicates a delay
+outside that write. Changing the sensor poll interval does not change the USB cadence.
 
 ## Metrics
 
