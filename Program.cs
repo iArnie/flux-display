@@ -21,8 +21,17 @@ internal static class Program
         var paused = false;
         var display = new DisplayDriver(() => Volatile.Read(ref paused) ? (null, null) : sensors.Current);
 
+        string? startupWarning = null;
         try
         {
+            // Warn before the first poll. GPU and other user-mode sensors may still work.
+            if (!LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled)
+            {
+                startupWarning = "PawnIO was not detected. Some sensors may be unavailable. " +
+                                 "Install PawnIO from https://pawnio.eu/ and restart flux-display.";
+                Log.Write(startupWarning);
+            }
+
             display.Start();
             sensors.Start();
         }
@@ -31,7 +40,8 @@ internal static class Program
             Log.Write($"Startup failure: {ex}");
             display.Dispose();
             sensors.Dispose();
-            MessageBox.Show($"flux-display failed to start:\n{ex.Message}\n\nSee flux-display.log",
+            var hint = startupWarning is null ? "" : $"\n\n{startupWarning}";
+            MessageBox.Show($"flux-display failed to start:\n{ex.Message}{hint}\n\nSee flux-display.log",
                 "flux-display", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
@@ -84,6 +94,7 @@ internal static class Program
                 var (f1, f2) = sensors.Current;
                 return $"{config.Field1.Metric}: {Fmt(f1)}   |   {config.Field2.Metric}: {Fmt(f2)}   |   display: {(display.Connected ? "ok" : "searching...")}";
             });
+        if (startupWarning != null) tray.ShowWarning(startupWarning);
         Log.Write("Tray icon active.");
         try { Application.Run(); }
         finally
@@ -144,6 +155,9 @@ internal sealed class TrayApp : IDisposable
             ContextMenuStrip = menu
         };
     }
+
+    public void ShowWarning(string message) =>
+        _icon.ShowBalloonTip(10000, "flux-display", message, ToolTipIcon.Warning);
 
     public void Dispose()
     {

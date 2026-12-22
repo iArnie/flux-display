@@ -3,12 +3,14 @@ using LibreHardwareMonitor.Hardware;
 namespace FluxDisplay;
 
 /// <summary>
-/// Sensor acquisition via LibreHardwareMonitor (PawnIO kernel backend - the same
-/// signed driver iUnity installs). Only the hardware groups requested in config
+/// Sensor acquisition via LibreHardwareMonitor with the PawnIO kernel backend.
+/// Only the hardware groups requested in config
 /// are enabled; poll interval is config-driven and independent of the 1 Hz display refresh.
 /// </summary>
 public sealed class SensorService : IDisposable
 {
+    // LHM 0.9.6 exposes virtual memory (/vram) first. Both load sensors are named "Memory".
+    private static readonly Identifier PhysicalMemoryId = new("ram");
     private readonly Computer _computer;
     private readonly HashSet<string> _missingMetrics = new(StringComparer.Ordinal);
     private readonly AppConfig _config;
@@ -205,7 +207,9 @@ public sealed class SensorService : IDisposable
                            ?? FindGpuSensor(SensorType.Clock, null),
             "gpu_power" => FindGpuSensor(SensorType.Power, s => s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
                            ?? FindGpuSensor(SensorType.Power, null),
-            "ram_load"  => FindSensor(HardwareType.Memory, SensorType.Load, null),
+            "ram_load"  => _computer.Hardware
+                .FirstOrDefault(h => h.HardwareType == HardwareType.Memory && h.Identifier == PhysicalMemoryId)
+                ?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load),
             "fan_rpm"   => _computer.Hardware
                 .Where(h => h.HardwareType is HardwareType.Motherboard or HardwareType.SuperIO)
                 .SelectMany(HardwareTree)
@@ -221,7 +225,13 @@ public sealed class SensorService : IDisposable
         }
 
         _missingMetrics.Remove(metric);
-        return sensor.Value is float v && float.IsFinite(v) ? v : null;
+        if (sensor.Value is not float value || !float.IsFinite(value)) return null;
+
+        // Without PawnIO, LibreHardwareMonitor can report 0 °C for an unreadable Ryzen sensor.
+        if (metric == "cpu_temp" && value == 0 && !LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled)
+            return null;
+
+        return value;
     }
 
     private static IEnumerable<(IHardware Device, int Depth)> HardwareTree(IHardware root)
