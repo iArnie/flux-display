@@ -36,7 +36,7 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 |---|---|---|---|
 | `cpu_temp` | CPU package temp | 1 | °C |
 | `gpu_temp` | GPU core (edge) temp | 1 | °C (resolution varies by GPU) |
-| `gpu_hotspot` | GPU hot spot temp | 1 | °C (when exposed by the GPU) |
+| `gpu_hotspot` | GPU hot spot temp | 1 | °C (blank on GeForce RTX 50 cards, see below) |
 | `cpu_load` | CPU total load | 1 | % |
 | `gpu_load` | GPU core load | 1 | % |
 | `cpu_clock` | CPU core clock | 0.001 | GHz |
@@ -44,6 +44,9 @@ Defaults are `cpu_temp` (field 1) and `gpu_temp` (field 2).
 | `gpu_power` | GPU package power | 0.1 | ×10 W |
 | `ram_load` | physical RAM in use (`/ram`) | 1 | % (needs `EnableMemorySensors`) |
 | `fan_rpm` | first motherboard fan, including 0 RPM | 0.01 | ×100 RPM (needs `EnableMotherboardSensors`) |
+
+`gpu_hotspot` stays blank on GeForce RTX 50 cards. LibreHardwareMonitor 0.9.6 no longer
+reports a hot spot for them. If you used it in v1.0.0, switch to `gpu_temp`.
 
 ## Run
 
@@ -110,19 +113,27 @@ until open handles close. Restart Windows if needed and confirm that
 only the leftover driver file you can verify belongs to that old install.
 Leave PawnIO and other applications’ drivers in place.
 
+If v1.0.0 started at logon, set that up again as described under [Autostart](#autostart).
+The old task may point to an unsafe folder, and Windows stops it after three days.
+
 ## Build
 
 Standard self-contained single-executable publish:
 
 ```cmd
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
 
 Smaller compressed single-file publish (used for releases):
 
 ```cmd
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist\win-x64
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o dist\win-x64
 ```
+
+The build leaves out native WPF and Unix libraries that the app never uses, so the
+executable has nothing to unpack. If a new dependency adds a native library, ship it beside
+the executable. Do not bundle it with `IncludeNativeLibrariesForSelfExtract`: that unpacks it
+to a folder that programs without administrator rights can change.
 
 WinForms is not trim-safe. Do **not** force `PublishTrimmed=true`; hardware testing showed
 that it strips framework types needed by the tray message loop. Compression gets most of
@@ -173,14 +184,26 @@ adapter or index is absent, GPU fields stay blank until it is available.
 
 ## Autostart
 
-Easiest: tray > settings > tick **Start at logon** (creates the elevated Scheduled Task
-for you; untick to remove it - both ask for confirmation).
-
-Manual equivalent (elevated prompt):
+Windows starts flux-display as administrator at logon without asking. If other programs could
+replace its files, they would get administrator rights too. Install it in a folder that only
+administrators can change. In an **Administrator Command Prompt**, from the download folder:
 
 ```cmd
-schtasks /create /tn "flux-display" /tr "\"C:\path\to\flux-display.exe\"" /sc onlogon /rl highest
+mkdir "C:\Program Files\flux-display"
+copy flux-display.exe "C:\Program Files\flux-display"
 ```
+
+Copy the file rather than moving it, because a moved file can keep its old owner and
+permissions. To keep your settings, copy `flux-display.json` as well. Start the app from the new
+folder, open Settings from the tray, tick **Start at logon** and save. Untick it to remove the
+task. Both ask for confirmation.
+
+Settings refuses to turn this on from an unsafe folder. If an existing task points to one or was
+created by v1.0.0, flux-display warns you when it starts. Untick the box and save, then tick it
+again from the new folder.
+
+The task has no time limit, keeps running on battery or UPS power and uses normal priority.
+A task created with `schtasks /sc onlogon` stops after 72 hours, so use Settings instead.
 
 ## License
 

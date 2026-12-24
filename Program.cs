@@ -94,7 +94,10 @@ internal static class Program
                 var (f1, f2) = sensors.Current;
                 return $"{config.Field1.Metric}: {Fmt(f1)}   |   {config.Field2.Metric}: {Fmt(f2)}   |   display: {(display.Connected ? "ok" : "searching...")}";
             });
-        if (startupWarning != null) tray.ShowWarning(startupWarning);
+        var autostartWarning = Autostart.FindProblem();
+        if (autostartWarning != null) Log.Write(autostartWarning);
+        // Windows shows one balloon at a time. Without PawnIO readings are missing, so that comes first.
+        if ((startupWarning ?? autostartWarning) is { } warning) tray.ShowWarning(warning);
         Log.Write("Tray icon active.");
         try { Application.Run(); }
         finally
